@@ -1,0 +1,71 @@
+name: watchOS app
+on:
+  push:
+    paths: ['watch/**', '.github/workflows/watch.yml']
+  pull_request:
+    paths: ['watch/**']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+
+      - name: Generate project
+        working-directory: watch
+        run: xcodegen generate
+
+      - name: Pick a watch simulator
+        id: sim
+        run: |
+          xcrun simctl list devices available
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+            import json, re, sys
+            d = json.load(sys.stdin)["devices"]
+            all_ = [x for r, v in d.items() if re.search("watchOS", r) for x in v]
+            pick = next((x for x in all_ if "Ultra" in x["name"]), None) \
+                or next((x for x in all_ if "Series" in x["name"]), None) \
+                or (all_[0] if all_ else None)
+            print(pick["udid"] if pick else "")')
+          [ -n "$udid" ] || exit 1
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+
+      - name: Build for the simulator
+        working-directory: watch
+        run: |
+          xcodebuild -project WalkieTalkie.xcodeproj -scheme WalkieTalkie \
+            -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 && ok=1 || ok=0
+          grep -E 'error:|warning:|BUILD' build.log | sort -u | head -80 || true
+          [ "$ok" = 1 ]
+
+      - name: Unit tests
+        working-directory: watch
+        run: |
+          xcodebuild -project WalkieTalkie.xcodeproj -scheme WalkieTalkie \
+            -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO test > test.log 2>&1 && ok=1 || ok=0
+          grep -E 'error:|Test Suite|failed' test.log | sort -u | head -80 || true
+          [ "$ok" = 1 ]
+
+      - name: Install and launch (crash check)
+        run: |
+          set -x
+          udid=${{ steps.sim.outputs.udid }}
+          xcrun simctl boot "$udid" || true
+          xcrun simctl bootstatus "$udid" -b
+          app=$(find watch/build/Build/Products -name '*.app' -maxdepth 3 | head -1)
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          xcrun simctl install "$udid" "$app"
+          xcrun simctl launch "$udid" "$bundle"
+          sleep 5
+          xcrun simctl spawn "$udid" launchctl list | grep -q "$bundle"
+          mkdir -p shots
+          xcrun simctl io "$udid" screenshot shots/home.png
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: watch-screenshot
+          path: shots/

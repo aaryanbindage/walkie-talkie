@@ -1,0 +1,7 @@
+// Defaults. Put your own values in Local.xcconfig (git-ignored), e.g.
+//   DEVELOPMENT_TEAM = ABCDE12345
+//   WATCH_BUNDLE_ID = com.yourname.walkietalkie.watchkitapp
+
+WATCH_BUNDLE_ID = io.github.aaryanbindage.WalkieTalkie.watchkitapp
+
+#include? "Local.xcconfig"
